@@ -1,0 +1,73 @@
+name: Build JiYuTeacherGui
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - '.github/workflows/build-jyteachergui.yml'
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout Third-party-JiYu-Teacher-Endpoint (GUI-C++ branch)
+        uses: actions/checkout@v4
+        with:
+          repository: yunsjxh/Third-party-JiYu-Teacher-Endpoint
+          ref: GUI-C++
+          path: src
+          fetch-depth: 1
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Cache vcpkg installed tree
+        uses: actions/cache@v4
+        with:
+          path: src/cpp-gui/vcpkg_installed
+          key: vcpkg-${{ runner.os }}-${{ hashFiles('src/cpp-gui/vcpkg.json') }}
+
+      - name: Install Boost.Asio via vcpkg (manifest mode)
+        shell: pwsh
+        working-directory: src/cpp-gui
+        run: |
+          $vcpkg = Join-Path $env:VCPKG_INSTALLATION_ROOT 'vcpkg.exe'
+          if (-not (Test-Path $vcpkg)) { $vcpkg = 'C:\vcpkg\vcpkg.exe' }
+          Write-Host "Using vcpkg: $vcpkg"
+          & $vcpkg install --triplet x64-windows --x-manifest-root=. --x-install-root=vcpkg_installed
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build Release x64
+        shell: pwsh
+        working-directory: src/cpp-gui
+        run: |
+          $vcpkgTree = Join-Path $PWD.Path 'vcpkg_installed\x64-windows'
+          msbuild .\JiYuTeacherCppGui.sln /m /p:Configuration=Release /p:Platform=x64 /p:JiYuVcpkgInstalled="$vcpkgTree"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run protocol self-tests
+        shell: pwsh
+        working-directory: src/cpp-gui
+        continue-on-error: true
+        run: |
+          if (Test-Path .\out\Release\JiYuProtocolTests.exe) {
+            .\out\Release\JiYuProtocolTests.exe
+          }
+
+      - name: List build output
+        shell: pwsh
+        working-directory: src/cpp-gui
+        run: Get-ChildItem .\out\Release | Format-Table Name, Length
+
+      - name: Upload JiYuTeacherGui.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: JiYuTeacherGui
+          path: |
+            src/cpp-gui/out/Release/JiYuTeacherGui.exe
+            src/cpp-gui/out/Release/JiYuProtocolTests.exe
+          if-no-files-found: error
+          retention-days: 30
